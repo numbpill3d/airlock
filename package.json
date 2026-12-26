@@ -1,0 +1,17 @@
+{
+  "name": "airlock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Consent-first physical access gate simulator: PIN first, then a live composure check with the Presage SmartSpectra SDK.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "airlock": "src/server.js" },
+  "scripts": {
+    "start": "node src/server.js",
+    "sim": "node src/server.js --sim",
+    "cameras": "node src/server.js --list-cameras",
+    "test": "node --test"
+  },
+  "dependencies": { "@smartspectra/node-sdk": "3.5.0" }
+}

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIRLOCK</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>AIRLOCK</h1>
+  <p id="input" class="tag"></p>
+  <p id="armedTag" class="tag red" hidden>SIGNAL MODE ARMED: DEMO, SENDS NOTHING</p>
+  <p id="link" class="tag" role="status">CONNECTING</p>
+</header>
+
+<main>
+  <section id="door" aria-label="Door">
+    <h2>DOOR 01</h2>
+    <svg viewBox="0 0 200 230" role="img" aria-labelledby="doorText">
+      <defs>
+        <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="8" fill="#e8e8e8"/></pattern>
+        <clipPath id="frame"><rect x="20" y="26" width="160" height="190"/></clipPath>
+      </defs>
+      <rect x="6" y="6" width="188" height="220" fill="none" stroke="#e8e8e8" stroke-width="2"/>
+      <rect x="6" y="6" width="188" height="14" fill="url(#hatch)"/>
+      <g clip-path="url(#frame)">
+        <path d="M20 216 L72 160 H128 L180 216 M72 160 V60 M128 160 V60 M20 26 L72 60 H128 L180 26" fill="none" stroke="#777" stroke-width="2"/>
+        <g id="leafL"><rect x="20" y="26" width="80" height="190" fill="#1c1c1c" stroke="#e8e8e8" stroke-width="2"/><rect x="38" y="52" width="40" height="52" fill="#000" stroke="#e8e8e8" stroke-width="2"/><path d="M90 120v26" stroke="#e8e8e8" stroke-width="4"/></g>
+        <g id="leafR"><rect x="100" y="26" width="80" height="190" fill="#1c1c1c" stroke="#e8e8e8" stroke-width="2"/><rect x="122" y="52" width="40" height="52" fill="#000" stroke="#e8e8e8" stroke-width="2"/><path d="M110 120v26" stroke="#e8e8e8" stroke-width="4"/></g>
+      </g>
+    </svg>
+    <p id="doorText">CLOSED, LOCKED</p>
+    <ul id="lamps" aria-hidden="true">
+      <li data-lamp="LOCKED">LOCKED</li>
+      <li data-lamp="SCANNING">SCANNING</li>
+      <li data-lamp="GRANTED">GRANTED</li>
+      <li data-lamp="DEFER">DEFER</li>
+      <li data-lamp="NO_READING">NO READING</li>
+      <li data-lamp="FLAGGED">SIGNAL</li>
+    </ul>
+  </section>
+
+  <section id="work" aria-label="Entry">
+    <div id="status" aria-live="polite"><p id="state"></p><p id="detail"></p></div>
+    <div id="view"></div>
+    <div id="scan" hidden>
+      <figure>
+        <canvas id="preview" width="192" height="108" role="img" aria-label="Low resolution view of what the camera sees"></canvas>
+        <figcaption id="hint"></figcaption>
+      </figure>
+      <div id="gauges">
+        <div class="gauge" id="g-pulse"><b>PULSE</b><output>--</output><i>bpm</i><div class="bar"><span class="fill"></span><span class="base"></span><span class="limit"></span></div></div>
+        <div class="gauge" id="g-breath"><b>BREATHING</b><output>--</output><i>/min</i><div class="bar"><span class="fill"></span><span class="base"></span><span class="limit"></span></div></div>
+        <div class="gauge" id="g-irregularity"><b>UNEVENNESS</b><output>--</output><i>%</i><div class="bar"><span class="fill"></span><span class="base"></span><span class="limit"></span></div></div>
+        <p id="key"><span class="k-base"></span> your baseline <span class="k-limit"></span> limit <span id="hrv"></span></p>
+      </div>
+    </div>
+    <div id="pacer" hidden aria-hidden="true"><div><span id="pace"></span></div><p id="paceText"></p></div>
+    <div class="strip"><h3>PULSE WAVEFORM <small>relative, not blood pressure</small></h3><canvas id="wave" width="900" height="110" role="img" aria-label="Live pulse waveform"></canvas></div>
+    <div class="strip"><h3>CHEST MOVEMENT</h3><canvas id="chest" width="900" height="110" role="img" aria-label="Live breathing waveform"></canvas></div>
+    <div id="log">
+      <h2>AUDIT LOG <small id="chain"></small></h2>
+      <div><table><thead><tr><th>TIME</th><th>EVENT</th><th>REASON</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="side" aria-label="Keypad and settings">
+    <h2>KEYPAD</h2>
+    <form id="keypad" autocomplete="off">
+      <label id="pinLabel" for="pin">PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+      <div id="keys"></div>
+    </form>
+    <p id="pinNote" role="status"></p>
+    <button id="leave" type="button">LEAVE <small>stops camera (Esc)</small></button>
+    <details id="settings">
+      <summary>SETTINGS</summary>
+      <label>Camera <select id="camera"><option value="">Default</option></select></label>
+      <label class="check"><input type="checkbox" id="arm"> Signal mode (demo)</label>
+      <p class="small">Off unless you turn it on for yourself. If pulse and breathing are both outside your range at entry, the panel shows a SIGNAL state. It is always visible to you and is never sent anywhere.</p>
+      <button type="button" id="redo">Redo baseline (enter PIN first)</button>
+      <button type="button" id="wipe">Delete everything (enter PIN first)</button>
+    </details>
+    <fieldset id="simbox" hidden>
+      <legend>SIMULATED PERSON</legend>
+      <button type="button" data-profile="settled">Settled</button>
+      <button type="button" data-profile="raised">Raised</button>
+      <button type="button" data-profile="empty">Nobody</button>
+    </fieldset>
+  </section>
+
+</main>
+<footer>Simulator and prototype. Not a medical device, and not a substitute for a real lock or safety system. Readings are wellness estimates and say nothing about why they changed.</footer>
+<script src="panel.js"></script>
+</body>
+</html>
