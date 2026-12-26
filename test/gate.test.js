@@ -79,10 +79,38 @@ test('a bad picture is NO READING, never DEFER', () => {
   r.scan();
   r.run(none, 91);
   assert.equal(r.gate.state, 'NO_READING');
-  assert.equal(r.gate.reason, 'No face found');
+  assert.equal(r.gate.reason, 'nobody steadily in view');
   assert.deepEqual(r.camera, [true, false]);
   r.gate.consent();
   assert.equal(r.gate.state, 'SCANNING');
+});
+
+test('a slow model download does not use up the scan time, but has a limit', () => {
+  const r = rig();
+  const loading = { ...calm, pulse: null, loading: true };
+  r.scan();
+  r.run(loading, 600);
+  assert.equal(r.gate.state, 'SCANNING');
+  r.run(calm, 6);
+  assert.equal(r.gate.state, 'GRANTED');
+  const stuck = rig();
+  stuck.scan();
+  stuck.run({ ...loading, breath: null }, 1000);
+  assert.equal(stuck.gate.state, 'NO_READING');
+  assert.match(stuck.gate.reason, /download/);
+  const breathing = rig();
+  breathing.scan();
+  breathing.run(loading, 952);
+  assert.equal(breathing.gate.state, 'GRANTED', 'past the limit, breathing alone decides');
+});
+
+test('reconnecting pauses the scan clock and does not count as leaving', () => {
+  const r = rig();
+  r.scan();
+  r.run({ ...calm, pulse: null, breath: null, present: false, reconnecting: true }, 200);
+  assert.equal(r.gate.state, 'SCANNING');
+  r.run(calm, 6);
+  assert.equal(r.gate.state, 'GRANTED');
 });
 
 test('talking and flicker between verdicts pause the decision', () => {
@@ -158,4 +186,43 @@ test('log reasons never contain a measurement', () => {
 test('too few breaths to judge unevenness is not held against anyone', () => {
   assert.equal(judge({ ...calm, irregularity: null }, BASE).breathOut, false);
   assert.equal(judge({ ...calm, irregularity: 0.6 }, BASE).breathOut, true);
+});
+
+const noPulse = { ...calm, pulse: null };
+
+test('without a clear pulse it waits, then decides on breathing and says so', () => {
+  const r = rig();
+  r.scan();
+  r.run(noPulse, 44);
+  assert.equal(r.gate.state, 'SCANNING');
+  r.run(noPulse, 7);
+  assert.equal(r.gate.state, 'GRANTED');
+  assert.match(r.log.at(-1).reason, /pulse not used/);
+  const fast = rig({ armed: true });
+  fast.scan();
+  fast.run({ ...noPulse, breath: 24 }, 52);
+  assert.equal(fast.gate.state, 'DEFER', 'SIGNAL needs both signals');
+});
+
+test('losing sight of a raised pulse does not open the door', () => {
+  const r = rig();
+  r.scan();
+  r.run(pulseUp, 6);
+  r.run(noPulse, 60);
+  assert.equal(r.gate.state, 'DEFER');
+  r.run(calm, 9);
+  assert.equal(r.gate.state, 'GRANTED');
+});
+
+test('a baseline can be breathing only, and a later pulse is then ignored', () => {
+  const r = rig({ baseline: null });
+  r.gate.enrol();
+  r.run(noPulse, 44);
+  assert.equal(r.gate.state, 'ENROLLING');
+  r.run(noPulse, 17);
+  assert.equal(r.gate.baseline.pulse, null);
+  assert.equal(r.gate.baseline.breath, 13);
+  r.scan();
+  r.run(pulseUp, 6);
+  assert.equal(r.gate.state, 'GRANTED');
 });

@@ -102,3 +102,17 @@ test('windowed packets append, Long timestamps convert, repeats are dropped', ()
   assert.deepEqual(r.b.drain().chest, [[1, 1], [2, 2], [3, 3]]);
   assert.deepEqual(r.b.drain().chest, []);
 });
+
+test('with SDK pulse, breathing without any pulse data means its model is loading', () => {
+  const r = rig();
+  r.b.sdkPulse = true;
+  r.b.validation(0);
+  const chest = () => { r.t += 1000; r.b.metrics({ breathing: { upperTrace: [{ timestamp: r.t * 1000, value: 1 }] } }); };
+  for (let i = 0; i < 8; i++) chest();
+  assert.equal(r.b.read().loading, true);
+  r.b.sdkPulse = false;
+  assert.equal(r.b.read().loading, false, 'nothing to download otherwise');
+  r.b.sdkPulse = true;
+  r.b.metrics({ cardio: { arterialPressureTrace: [{ timestamp: 1, value: 1 }] } });
+  assert.equal(r.b.read().loading, false);
+});

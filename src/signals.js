@@ -4,7 +4,9 @@
 // SDK ValidationCode values that mean "this may not be the same single person".
 const NO_FACE = 1;
 const MULTIPLE_FACES = 2;
-const OK = 0;
+// "Chest not visible" comes and goes while breathing is still being measured.
+// The SDK's own `stable` flag already guards each number, so it is usable.
+const USABLE = new Set([0, 7]);
 
 export const SIGNAL_DEFAULTS = {
   pulseWarmupMs: 12_000,   // SDK docs: about 12 s to a first pulse rate
@@ -14,6 +16,7 @@ export const SIGNAL_DEFAULTS = {
   faceLostMs: 2_000,       // tolerate brief dropouts, not a person swap
   talkingHoldMs: 3_000,    // talking corrupts breathing, so pause judging
   traceKeepUs: 45_000_000,
+  modelWaitMs: 5_000,      // breathing flows but pulse does not: still loading
 };
 
 const toNumber = (v) => (v == null ? 0 : typeof v === 'number' ? v : Number(v.toString()));
@@ -61,6 +64,9 @@ export function breathIrregularity(trace, minBreaths = 5) {
 export class SignalBuffer {
   constructor({ now = Date.now, ...options } = {}) {
     this.now = now;
+    this.reconnecting = false;   // set by the sensor, survives reset()
+    this.sdkPulse = false;       // likewise: pulse comes from the SDK's downloaded model
+    this.onDiscard = () => {};   // likewise: called when old measurements must go
     this.opt = { ...SIGNAL_DEFAULTS, ...options };
     this.reset();
   }
@@ -77,6 +83,9 @@ export class SignalBuffer {
     this.presentSince = null;
     this.badSince = null;
     this.outgoing = { chest: [], wave: [] };
+    this.firstChestAt = null;
+    this.pulseModel = false;
+    this.onDiscard();
   }
 
   /** Forget everything measured. Used when the person in view may have changed. */
@@ -87,10 +96,12 @@ export class SignalBuffer {
     this.chest = [];
     this.wave = [];
     this.presentSince = null;
+    this.onDiscard();
   }
 
   validation(code, hint = '') {
     const now = this.now();
+    this.reconnecting = false;
     this.code = code;
     this.hint = hint;
     if (code === MULTIPLE_FACES) {
@@ -124,6 +135,8 @@ export class SignalBuffer {
     if ((m.face?.talking ?? []).some((t) => t.detected)) this.talkingAt = now;
     this.append('chest', m.breathing?.upperTrace);
     this.append('wave', m.cardio?.arterialPressureTrace);
+    if (this.chest.length) this.firstChestAt ??= now;
+    if (this.wave.length || m.cardio?.pulseRate?.length) this.pulseModel = true;
     this.pulse = this.pulse.filter((p) => now - p.at <= this.opt.pulseWindowMs);
   }
 
@@ -158,9 +171,12 @@ export class SignalBuffer {
     const breathOk = steadyMs >= this.opt.breathWarmupMs && fresh(this.breath);
     return {
       present,
-      captureOk: this.code === OK,
+      reconnecting: this.reconnecting,
+      captureOk: USABLE.has(this.code),
       code: this.code,
       hint: this.hint,
+      // With --sdk-pulse the SDK downloads its pulse model at the start of a session.
+      loading: this.sdkPulse && !this.pulseModel && this.firstChestAt !== null && now - this.firstChestAt > this.opt.modelWaitMs,
       talking: now - this.talkingAt < this.opt.talkingHoldMs,
       progress: Math.min(1, steadyMs / this.opt.breathWarmupMs),
       pulse: pulseOk ? median(this.pulse.map((p) => p.v)) : null,

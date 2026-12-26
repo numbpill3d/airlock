@@ -11,7 +11,7 @@ tags: devchallenge, presagechallenge
 
 A PIN proves you know a number. It says nothing about whether you just sprinted up the stairs to a high-voltage room.
 
-AIRLOCK is an access gate simulator with a second step. You enter your PIN, agree to the camera, and sit still for about 35 seconds while SmartSpectra reads your pulse and breathing. If both are near **your own** resting baseline, the door opens. If not, the door goes to **DEFER**: you wait in the vestibule with a breathing pacer, and it opens by itself when you settle.
+AIRLOCK is an access gate simulator with a second step. You enter your PIN, agree to the camera, and sit still for under a minute while SmartSpectra reads your breathing and Airlock estimates your pulse from the same video. If both are near **your own** resting baseline, the door opens. If not, the door goes to **DEFER**: you wait in the vestibule with a breathing pacer, and it opens by itself when you settle.
 
 It is meant for places where a short pause is cheap and rushing is not: a server room, a lab, a workshop, or a meeting you'd rather not walk into wound up.
 
@@ -31,12 +31,13 @@ It needs Node.js 20+, a webcam and a free SmartSpectra key. `npm install`, then 
 
 | Signal | What it does |
 | --- | --- |
-| Pulse rate | Above your baseline range: DEFER |
-| Breathing rate | Above your baseline range: DEFER |
-| Chest waveform | Drawn live, and used to measure how uneven your breaths are |
-| Talking | Pauses the decision, since talking spoils breathing readings |
-| Validation status | Live framing and lighting hints, and a one-person rule |
-| Relative pressure waveform, HRV | Shown only, never used to decide |
+| Breathing rate (SmartSpectra) | Above your baseline range: DEFER |
+| Chest waveform (SmartSpectra) | Drawn live, and used to measure how uneven your breaths are |
+| Pulse (Airlock's own estimate) | Above your baseline range: DEFER |
+| Talking (SmartSpectra, optional) | Pauses the decision, since talking spoils breathing readings |
+| Validation status (SmartSpectra) | Live framing and lighting hints, and a one-person rule |
+
+**Where the pulse comes from.** SmartSpectra can measure pulse too, but that part of the SDK downloaded about 185 MB each session, and my connection kept dropping it. So by default Airlock asks the SDK for breathing only, and estimates pulse itself from tiny skin colour changes in the frames the SDK returns, using the published POS method (Wang et al., 2017). It is experimental and it is not a SmartSpectra metric. If the signal isn't clear it shows no number, and after 45 seconds breathing alone decides. In my own first tests, in a dim room, it mostly showed no number, so good light on your face matters. On fast internet, `--sdk-pulse` switches to SmartSpectra's own pulse.
 
 **No Electron.** The Node SDK runs headless and opens the camera itself, so one small Node process owns the camera, the PIN and the door. The panel is a plain web page on localhost that shows state and sends requests. It cannot open the door.
 
@@ -55,12 +56,12 @@ It needs Node.js 20+, a webcam and a free SmartSpectra key. `npm install`, then 
 - **Consent:** the camera starts only when you press "I agree", at every entry. It stops when the check ends, you leave, or the page closes. If you'd rather not use it, enter your PIN again to override.
 - **Processing:** video is measured on your computer and never saved. A small greyscale preview stays in memory while the camera is on.
 - **Network:** the SDK contacts Presage to check the API key, load models and count usage. SDK telemetry is switched off with `enableTelemetry: false`.
-- **Storage:** on your computer only: a salted PIN hash, three baseline numbers, settings, and a log of outcomes and reasons. The log never contains your pulse or breathing numbers.
+- **Storage:** on your computer only: a salted PIN hash, up to three baseline numbers, settings, and a log of outcomes and reasons. The log never contains your pulse or breathing numbers.
 - **Retention and deletion:** it stays until you press "Delete everything", which removes all of it.
 - **Sharing and AI:** the app shares nothing and uses no AI service.
 
 **About signal mode.** This is an opt-in demo of a lone-worker alert. If pulse and breathing are both out of range, the panel shows SIGNAL. It is off by default, shows a banner whenever it is on, is always visible to the person at the door, and sends nothing. A hidden version would be covert monitoring, so I didn't build one.
 
-**What it does not claim.** Airlock is not a medical device or a safety system. A raised pulse might be stairs, coffee or nerves, and it doesn't guess which. The unevenness number is my own experimental calculation, not an SDK metric.
+**What it does not claim.** Airlock is not a medical device or a safety system. A raised pulse might be stairs, coffee or nerves, and it doesn't guess which. The unevenness and default pulse numbers are my own experimental calculations, not SDK metrics.
 
 *I built this with help from Claude Code.*

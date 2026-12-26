@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "sim": "node src/server.js --sim",
+    "pulse-check": "node tools/pulse-check.js",
     "cameras": "node src/server.js --list-cameras",
     "test": "node --test"
   },

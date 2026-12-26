@@ -49,7 +49,7 @@ const VIEWS = {
   SETPIN: () => [el('p', { textContent: 'The PIN is the first factor. Only a salted hash of it is stored, on this computer.' })],
   BASELINE: () => [
     el('p', { textContent: 'Airlock compares you with yourself, not with an average person. Rest for a few minutes first, then record about 45 seconds.' }),
-    consentText('Three numbers are saved on this computer: average pulse, breathing rate and breathing unevenness.'),
+    consentText('Up to three numbers are saved on this computer: average pulse, breathing rate and breathing unevenness.'),
     el('button', { className: 'main', textContent: 'I AGREE, START CAMERA', onclick: () => act('enrol') }),
   ],
   CONSENT: () => [
@@ -73,7 +73,7 @@ const VIEWS = {
 
 function consentText(last) {
   return el('ul', {},
-    el('li', { textContent: 'The camera measures pulse, breathing and whether you are talking.' }),
+    el('li', { textContent: 'The camera measures your pulse and breathing.' }),
     el('li', { textContent: 'It starts when you agree and stops when the check ends, you leave, or this page closes.' }),
     el('li', { textContent: 'Video is measured on this computer and never saved. The Presage SDK goes online to check the API key, load models and count usage. Its telemetry is off.' }),
     el('li', { textContent: last }));
@@ -164,12 +164,15 @@ function hintText() {
   const r = S.reading;
   if (!r) return '';
   if (S.sim) return `Simulated, no camera. ${Math.round(r.progress * 100)}%`;
+  if (r.reconnecting) return 'Connection to SmartSpectra dropped. Reconnecting, stay there.';
   if (r.code === null) return 'Starting camera';
+  if (r.loading) return 'You can relax: the SDK is downloading its pulse model. This is slow on slow internet.';
   if (r.code === 2) return 'One person at a time. Measurement restarted.';
   if (!r.captureOk) return r.hint || 'Adjusting';
   if (r.talking) return 'Paused while you talk';
   if (r.progress < 1) return `Picture good. Collecting ${Math.round(r.progress * 100)}%`;
-  if (r.pulse === null || r.breath === null) return 'Waiting for a steady reading';
+  if (r.breath === null) return 'Waiting for a steady reading';
+  if (r.pulse === null) return 'Breathing found. Looking for your pulse: keep still, light on your face.';
   return 'Picture good. Checking.';
 }
 
@@ -204,6 +207,7 @@ function render() {
   $('input').textContent = S.sim ? 'SIMULATED INPUT, NOT A REAL PERSON' : scanning ? 'CAMERA ON: PRESAGE SMARTSPECTRA' : 'CAMERA OFF';
   $('input').classList.toggle('red', S.sim);
   $('armedTag').hidden = !S.armed;
+  $('pulseNote').textContent = { airlock: "experimental, Airlock's own estimate from skin colour", sdk: 'SmartSpectra, relative, not blood pressure' }[S.pulseSource] ?? 'simulated';
   $('scan').hidden = !scanning;
   $('hint').textContent = hintText();
   $('pacer').hidden = S.state !== 'DEFER';

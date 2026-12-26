@@ -10,6 +10,8 @@ export const GATE_DEFAULTS = {
   holdMs: 5_000,            // a verdict must hold this long
   releaseHoldMs: 8_000,
   scanLimitMs: 90_000,
+  pulseWaitMs: 45_000,      // no clear pulse by then: go on breathing alone
+  loadLimitMs: 900_000,     // extra time while the SDK downloads its pulse model
   deferLimitMs: 300_000,
   emptyMs: 20_000,          // nobody in view: lock and stop the camera
   doorOpenMs: 10_000,
@@ -24,26 +26,40 @@ export const CAMERA_STATES = new Set(['SCANNING', 'DEFER', 'FLAGGED', 'ENROLLING
 export function limitsFor(baseline, cfg = GATE_DEFAULTS, scale = 1) {
   const base = baseline.irregularity ?? 0;
   return {
-    pulse: baseline.pulse + cfg.pulseMargin * scale,
+    pulse: baseline.pulse === null ? null : baseline.pulse + cfg.pulseMargin * scale,
     breath: baseline.breath + cfg.breathMargin * scale,
     irregularity: Math.max(cfg.irregularityFloor, base + cfg.irregularityMargin * scale),
   };
 }
 
-/** Compare a reading with the person's own baseline. No absolute "normal". */
+/**
+ * Compare a reading with the person's own baseline. No absolute "normal".
+ * Breathing is required. Pulse counts when both the baseline and the reading
+ * have one, and `pulseUsed` says whether it did.
+ */
 export function judge(reading, baseline, cfg = GATE_DEFAULTS, scale = 1) {
   const ready = reading.present && reading.captureOk && !reading.talking
-    && reading.pulse !== null && reading.breath !== null;
-  if (!ready) return { ready: false, pulseOut: false, breathOut: false, reasons: [] };
+    && reading.breath !== null;
+  if (!ready) return { ready: false, pulseUsed: false, pulseOut: false, breathOut: false, reasons: [] };
   const lim = limitsFor(baseline, cfg, scale);
   const reasons = [];
-  const pulseOut = reading.pulse > lim.pulse;
+  const pulseUsed = lim.pulse !== null && reading.pulse !== null;
+  const pulseOut = pulseUsed && reading.pulse > lim.pulse;
   const fast = reading.breath > lim.breath;
   const uneven = reading.irregularity !== null && reading.irregularity > lim.irregularity;
   if (pulseOut) reasons.push('pulse above your baseline range');
   if (fast) reasons.push('breathing faster than your baseline range');
   if (uneven) reasons.push('breathing rhythm uneven');
-  return { ready: true, pulseOut, breathOut: fast || uneven, reasons };
+  return { ready: true, pulseUsed, pulseOut, breathOut: fast || uneven, reasons };
+}
+
+/** Say what was missing, rather than repeating the SDK's last tip. */
+function whyNoReading(r) {
+  if (r.loading) return 'the pulse model did not finish downloading, check the network';
+  if (!r.present) return 'nobody steadily in view';
+  if (!r.captureOk) return r.hint || 'picture not good enough';
+  if (r.breath === null) return 'no steady breathing reading, get more of your chest in view';
+  return 'readings kept changing';
 }
 
 const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
@@ -66,6 +82,7 @@ export class Gate {
     this.state = state;
     this.reason = reason;
     this.since = this.now();
+    this.enteredAt = this.since;
     this.run = null;
     this.absentSince = null;
     const needs = CAMERA_STATES.has(state);
@@ -151,6 +168,9 @@ export class Gate {
 
   tick(reading) {
     const now = this.now();
+    // Waiting for a download or a dropped connection is not the person's fault, so stop the clock.
+    if (['SCANNING', 'ENROLLING'].includes(this.state) && (reading.loading || reading.reconnecting)
+        && now - this.enteredAt < this.cfg.loadLimitMs) this.since = now;
     const inState = now - this.since;
     if (this.state === 'GRANTED') {
       if (inState >= this.cfg.doorOpenMs) { this.log('DOOR CLOSED'); this.enter('LOCKED'); }
@@ -158,7 +178,7 @@ export class Gate {
     }
     if (!CAMERA_STATES.has(this.state)) return;
 
-    if (reading.present) this.absentSince = null;
+    if (reading.present || reading.reconnecting) this.absentSince = null;
     else this.absentSince ??= now;
     if (this.state !== 'SCANNING' && this.state !== 'ENROLLING'
         && this.absentSince !== null && now - this.absentSince >= this.cfg.emptyMs) {
@@ -174,40 +194,46 @@ export class Gate {
   }
 
   tickEnrol(r, inState) {
-    const usable = r.present && r.captureOk && !r.talking && r.pulse !== null && r.breath !== null;
+    const usable = r.present && r.captureOk && !r.talking && r.breath !== null
+      && (r.pulse !== null || inState > this.cfg.pulseWaitMs);
     if (usable) {
       this.samples.push(r);
       if (this.held('sampling', this.cfg.enrolSamplesMs)) {
         const uneven = this.samples.map((s) => s.irregularity).filter((v) => v !== null);
+        const pulses = this.samples.map((s) => s.pulse).filter((v) => v !== null);
         const baseline = {
-          pulse: avg(this.samples.map((s) => s.pulse)),
+          // A pulse seen only now and then is not a baseline.
+          pulse: pulses.length > this.samples.length / 2 ? avg(pulses) : null,
           breath: avg(this.samples.map((s) => s.breath)),
           irregularity: uneven.length ? avg(uneven) : null,
         };
         this.samples = [];
-        if (baseline.pulse > this.cfg.maxEnrolPulse) {
+        if (baseline.pulse !== null && baseline.pulse > this.cfg.maxEnrolPulse) {
           this.fail('pulse too high for a resting baseline, sit for a few minutes and retry');
           return;
         }
         this.baseline = baseline;
         this.emit('baseline', baseline);
-        this.log('BASELINE SAVED');
-        this.enter('LOCKED', 'baseline saved');
+        const note = baseline.pulse === null ? 'breathing only, no clear pulse' : '';
+        this.log('BASELINE SAVED', note);
+        this.enter('LOCKED', note ? `baseline saved, ${note}` : 'baseline saved');
       }
       return;
     }
     this.run = null;
     this.samples = [];
-    if (inState >= this.cfg.scanLimitMs) this.fail(r.hint || 'no steady reading in time');
+    if (inState >= this.cfg.scanLimitMs) this.fail(whyNoReading(r));
   }
 
   tickScan(r, inState) {
     const v = judge(r, this.baseline, this.cfg);
-    if (v.ready) {
+    // Give the pulse a fair chance before deciding on breathing alone.
+    const waiting = this.baseline.pulse !== null && !v.pulseUsed && inState <= this.cfg.pulseWaitMs;
+    if (v.ready && !waiting) {
       if (!v.pulseOut && !v.breathOut) {
-        if (this.held('in', this.cfg.holdMs)) {
-          this.log('GRANTED', 'reading inside baseline range');
-          this.enter('GRANTED', 'reading inside your baseline range');
+        if (this.held(v.pulseUsed ? 'in' : 'in, no pulse', this.cfg.holdMs)) {
+          this.log('GRANTED', v.pulseUsed ? 'reading inside baseline range' : 'breathing inside baseline range, pulse not used');
+          this.enter('GRANTED', v.pulseUsed ? 'reading inside your baseline range' : 'breathing inside your baseline range, pulse not used');
         }
         return;
       }
@@ -217,7 +243,7 @@ export class Gate {
       return;
     }
     this.run = null;
-    if (inState >= this.cfg.scanLimitMs) this.fail(r.hint || 'no steady reading in time');
+    if (inState >= this.cfg.scanLimitMs) this.fail(whyNoReading(r));
   }
 
   holdEntry(v) {
@@ -229,13 +255,17 @@ export class Gate {
       this.log('DEFERRED', reason);
       this.enter('DEFER', reason);
     }
+    this.heldOnPulse = v.pulseOut;
   }
 
   tickDefer(r, inState) {
     // Hysteresis: getting out needs a calmer reading than staying out did.
     const v = judge(r, this.baseline, this.cfg, this.cfg.release);
-    if (v.ready) this.reason = v.reasons.join(', ') || 'inside your range, holding to confirm';
-    if (v.ready && !v.pulseOut && !v.breathOut) {
+    if (v.pulseOut) this.heldOnPulse = true;
+    // Held for a raised pulse: losing sight of that pulse is not settling.
+    const lost = this.heldOnPulse && !v.pulseUsed;
+    if (v.ready) this.reason = v.reasons.join(', ') || (lost ? 'waiting to see your pulse again' : 'inside your range, holding to confirm');
+    if (v.ready && !lost && !v.pulseOut && !v.breathOut) {
       if (this.held('in', this.cfg.releaseHoldMs)) {
         this.log('GRANTED', 'settled in vestibule');
         this.enter('GRANTED', 'settled back into your baseline range');

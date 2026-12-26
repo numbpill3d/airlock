@@ -24,6 +24,8 @@ const HELP = `airlock [options]
   --port N         default 8750
   --no-open        do not open the browser
   --on-door FILE   run FILE with "open" or "close" when the door moves
+  --sdk-pulse      use SmartSpectra's own pulse (downloads 185 MB each session)
+  --talking        pause while you talk (downloads a second SDK model)
   --list-cameras   print cameras and exit`;
 
 export function createApp({ sim = false, dir = null, port = 8750, onDoor = null, gateConfig = {}, makeSensor }) {
@@ -61,6 +63,7 @@ export function createApp({ sim = false, dir = null, port = 8750, onDoor = null,
     const reading = CAMERA_STATES.has(gate.state) ? buffer.read() : null;
     return {
       sim,
+      pulseSource: sensor.pulseSource,
       state: gate.state,
       reason: gate.reason,
       reading,
@@ -216,7 +219,7 @@ async function main() {
   } else {
     const { Sensor, listCameras } = await import('./sensor.js');
     if (args.includes('--list-cameras')) return console.log(listCameras());
-    makeSensor = (o) => Object.assign(new Sensor(o), { cameras: listCameras });
+    makeSensor = (o) => Object.assign(new Sensor({ ...o, talking: args.includes('--talking'), sdkPulse: args.includes('--sdk-pulse') }), { cameras: listCameras });
   }
 
   const dir = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'airlock');

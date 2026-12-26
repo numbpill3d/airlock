@@ -3,9 +3,9 @@
 A door that checks your PIN, then checks whether you are settled.
 
 Airlock is a physical access gate simulator. After the PIN, it asks to use the
-camera and reads pulse and breathing with the
-[Presage SmartSpectra SDK](https://presagetech.com/docs/smartspectra-sdk/nodejs).
-If both are near your own resting baseline, the door opens. If not, you wait in
+camera. The
+[Presage SmartSpectra SDK](https://presagetech.com/docs/smartspectra-sdk/nodejs)
+reads your breathing, and Airlock estimates your pulse from the same video. If both are near your own resting baseline, the door opens. If not, you wait in
 the vestibule with a breathing pacer, and the door opens by itself once you
 settle.
 
@@ -34,6 +34,8 @@ baseline. There is no account and no default PIN. To skip typing the key, copy
 | `npm run cameras` | Lists cameras. Pick one under Settings in the panel. |
 | `npm test` | Runs the tests. |
 | `npm start -- --on-door ./relay.sh` | Runs your script with `open` or `close`, for a relay or lock. |
+| `npm run pulse-check` | Camera on for 60 s. Compare the pulse with one you count yourself. |
+| `npm start -- --sdk-pulse` | Uses SmartSpectra's own pulse. It downloaded about 185 MB per session when I measured it, so it needs fast internet. Redo your baseline if you switch. |
 
 **For a good reading:** light your face from the front, keep your face and chest
 in view, sit still, don't talk, and avoid all-dark or striped clothing.
@@ -42,7 +44,7 @@ in view, sit still, don't talk, and avoid all-dark or striped clothing.
 
 | State | When | Door |
 | --- | --- | --- |
-| GRANTED | Pulse and breathing inside your range for 5 s | Opens for 10 s |
+| GRANTED | Pulse and breathing inside your range for 5 s. With no clear pulse after 45 s, breathing alone decides, and the log says so | Opens for 10 s |
 | DEFER | Either one above your range for 5 s | Shut until you settle for 8 s |
 | SIGNAL | Both above your range, and you turned signal mode on | Shut until you clear it |
 | NO READING | No steady reading in 90 s, or a camera or network fault | Shut |
@@ -63,13 +65,18 @@ headless in one Node process and opens the camera itself. There is no Electron.
 
 | From the SDK | Used for |
 | --- | --- |
-| Pulse rate | Compared with your baseline |
 | Breathing rate | Compared with your baseline |
 | Chest breathing waveform | Live trace, and breath-to-breath unevenness |
-| Relative arterial pressure waveform | Live trace only. It is not blood pressure. |
-| Talking | Pauses the decision, because talking spoils breathing readings |
+| Talking (`--talking`) | Pauses the decision, because talking spoils breathing readings. Off by default: it needs a second model download. |
 | Validation status | Live hints, single-person rule, NO READING |
-| HRV | Shown if the check lasts 60 s. Not used to decide. |
+| Processed video frames | Preview, and Airlock's own pulse estimate |
+| Pulse, HRV, relative pressure waveform (`--sdk-pulse`) | Replaces Airlock's pulse estimate. HRV and waveform are shown only. |
+
+**The pulse is not a SmartSpectra metric by default.** Airlock estimates it from tiny
+changes in skin colour with the POS method
+([Wang et al., 2017](https://doi.org/10.1109/TBME.2016.2609282)), in
+[`src/pulse.js`](src/pulse.js). It gives no number when the signal is weak or
+unsteady. It is experimental, and movement or poor light will defeat it.
 
 Unevenness is Airlock's own calculation, not an SDK metric: the spread of the
 time between breaths ([`src/signals.js`](src/signals.js)). It is experimental
